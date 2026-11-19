@@ -31,6 +31,14 @@ def _leave_code_migration():
     return module
 
 
+def _half_day_migration():
+    path = Path(__file__).parents[2] / "migrations/versions/a5c9f7e2d4b1_add_half_day_leave_and_casual_type.py"
+    spec = spec_from_file_location("add_half_day_leave_and_casual_type", path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_leave_code_migration_backfills_blank_values_without_overwriting_custom_codes(monkeypatch):
     engine = sa.create_engine("sqlite://")
     metadata = sa.MetaData()
@@ -92,6 +100,63 @@ def test_fresh_seed_creates_all_canonical_leave_type_codes(app):
         }
 
     assert leave_type_codes == STANDARD_CODES
+    assert LeaveType.query.filter_by(name="Casual Leave").one().code == "CASUAL"
+
+
+def test_half_day_migration_repairs_only_a_blank_casual_code(monkeypatch):
+    engine = sa.create_engine("sqlite://")
+    metadata = sa.MetaData()
+    leave_type = sa.Table(
+        "leave_type", metadata,
+        sa.Column("id", sa.Integer, primary_key=True), sa.Column("name", sa.String(80)),
+        sa.Column("code", sa.String(30)), sa.Column("default_days", sa.Float),
+        sa.Column("accrual_method", sa.String(30)), sa.Column("requires_manager_approval", sa.Boolean),
+        sa.Column("is_active", sa.Boolean),
+    )
+    metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(leave_type.insert(), {"id": 1, "name": "Casual Leave", "code": "CUSTOM_CASUAL", "default_days": 3, "accrual_method": "event", "requires_manager_approval": False, "is_active": True})
+        migration = _half_day_migration()
+        monkeypatch.setattr(migration.op, "get_bind", lambda: connection)
+        # The schema portion is covered by the disposable Alembic upgrade;
+        # this focused test verifies safe reference-data behavior.
+        monkeypatch.setattr(migration.op, "batch_alter_table", lambda *_args, **_kwargs: _NoopBatch())
+        migration.upgrade()
+        row = connection.execute(sa.select(leave_type)).mappings().one()
+    assert row["code"] == "CUSTOM_CASUAL"
+    assert row["default_days"] == 3
+    assert row["accrual_method"] == "event"
+
+
+def test_half_day_migration_backfills_blank_casual_code(monkeypatch):
+    engine = sa.create_engine("sqlite://")
+    metadata = sa.MetaData()
+    leave_type = sa.Table(
+        "leave_type", metadata,
+        sa.Column("id", sa.Integer, primary_key=True), sa.Column("name", sa.String(80)),
+        sa.Column("code", sa.String(30)), sa.Column("default_days", sa.Float),
+        sa.Column("accrual_method", sa.String(30)), sa.Column("requires_manager_approval", sa.Boolean),
+        sa.Column("is_active", sa.Boolean),
+    )
+    metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(leave_type.insert(), {"id": 1, "name": "Casual Leave", "code": "  ", "default_days": 4, "accrual_method": "annual", "requires_manager_approval": True, "is_active": True})
+        migration = _half_day_migration()
+        monkeypatch.setattr(migration.op, "get_bind", lambda: connection)
+        monkeypatch.setattr(migration.op, "batch_alter_table", lambda *_args, **_kwargs: _NoopBatch())
+        migration.upgrade()
+        assert connection.execute(sa.select(leave_type.c.code)).scalar_one() == "CASUAL"
+
+
+class _NoopBatch:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def add_column(self, *_args, **_kwargs):
+        return None
 
 
 def test_seeded_annual_and_sick_codes_render_balance_cards(client, app):

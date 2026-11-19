@@ -80,6 +80,22 @@ def test_employee_profile_change_notifies_administrators(client, app):
         assert "Profile Change updated their profile" in notification.message
 
 
+def test_identity_and_banking_copy_has_no_misleading_hr_only_tag(client, app):
+    from app.services.seed import seed_reference_data
+
+    with app.app_context():
+        seed_reference_data("admin123")
+        admin = User.query.filter_by(username="admin").one()
+        with client.session_transaction() as session:
+            session["_user_id"] = str(admin.id); session["_fresh"] = True
+        if has_app_context():
+            g.pop("_login_user", None)
+    response = client.get("/admin/employees/new")
+    assert response.status_code == 200
+    assert b"IDENTITY & BANKING" in response.data
+    assert b"HR ONLY" not in response.data
+
+
 def test_profile_photo_rejects_non_image_uploads(client, app):
     with app.app_context():
         user = User(username="unsafe-photo", email="unsafe@example.test", must_change_password=False)

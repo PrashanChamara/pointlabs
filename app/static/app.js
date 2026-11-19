@@ -79,3 +79,31 @@ if (attendanceRequestType && attendanceRequestFields) {
   attendanceRequestType.addEventListener('change', toggleAttendanceFields);
   toggleAttendanceFields();
 }
+
+const leaveRequestForm = document.querySelector('[data-leave-request-form]');
+if (leaveRequestForm) {
+  const duration = leaveRequestForm.querySelector('[data-leave-duration]');
+  const halfDayFields = leaveRequestForm.querySelector('[data-half-day-fields]');
+  const halfDaySession = leaveRequestForm.querySelector('[data-half-day-session]');
+  const halfDayLeaveType = leaveRequestForm.querySelector('[data-half-day-leave-type]');
+  const fullDayField = leaveRequestForm.querySelector('[data-full-day-field]');
+  const endField = leaveRequestForm.querySelector('[data-end-date-field]');
+  const startDate = leaveRequestForm.querySelector('[data-leave-start-date]');
+  const endDate = leaveRequestForm.querySelector('[data-leave-end-date]');
+  const syncLeaveDuration = () => {
+    const halfDay = duration?.value === 'half_day';
+    halfDayFields.hidden = !halfDay;
+    halfDaySession.disabled = !halfDay;
+    halfDayLeaveType.disabled = !halfDay;
+    halfDaySession.required = halfDay;
+    fullDayField.hidden = halfDay;
+    endField.hidden = halfDay;
+    endDate.required = !halfDay;
+    if (halfDay && startDate.value) endDate.value = startDate.value;
+  };
+  duration?.addEventListener('change', syncLeaveDuration);
+  startDate?.addEventListener('change', () => {
+    if (duration?.value === 'half_day') endDate.value = startDate.value;
+  });
+  syncLeaveDuration();
+}

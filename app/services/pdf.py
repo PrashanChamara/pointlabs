@@ -322,10 +322,11 @@ def generate_leave_confirmation_pdf(leave_request):
         ], styles), Spacer(1, 7 * mm), _paragraph("LEAVE DETAILS", styles["section"])]
         output += [_information_table([
             ("Leave type", leave_request.leave_type.name),
+            ("Leave duration", leave_request.duration_label),
             ("Approval status", "Approved"),
             ("Leave start date", leave_request.start_date.strftime("%d %b %Y")),
             ("Leave end date", leave_request.end_date.strftime("%d %b %Y")),
-            ("Number of leave days", f"{leave_request.days:g} working days"),
+            ("Number of leave days", leave_request.days_label),
             ("Applied date", leave_request.created_at.strftime("%d %b %Y")),
             ("Approved date", leave_request.updated_at.strftime("%d %b %Y")),
             ("Approver", profile.reporting_officer.employee_profile.full_name if profile and profile.reporting_officer and profile.reporting_officer.employee_profile else (approver.employee_profile.full_name if approver and approver.employee_profile else "Pointlabs HR")),
@@ -343,7 +344,7 @@ def generate_leave_confirmation_pdf(leave_request):
             before = balance.available_days + leave_request.days
             output += [_paragraph("LEAVE BALANCE", styles["section"]), _information_table([
                 ("Balance before approval", f"{before:.1f} days"),
-                ("Leave utilized", f"{leave_request.days:.1f} days"),
+                ("Leave utilized", leave_request.days_label),
                 ("Remaining balance", f"{balance.available_days:.1f} days"),
             ], styles, columns=3), Spacer(1, 7 * mm)]
         output += [_paragraph("This document confirms that the above leave request has been approved in accordance with the applicable Pointlabs leave policy and approval workflow.", styles["statement"]), Spacer(1, 5 * mm), _paragraph("Pointlabs Technologies · System-generated leave confirmation", styles["note"])]

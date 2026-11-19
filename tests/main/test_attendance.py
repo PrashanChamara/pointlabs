@@ -89,9 +89,11 @@ def test_attendance_correction_is_an_hr_request_and_only_approval_updates_the_re
         assert change.reviewer_id == admin_id
         assert request_item.status == "approved"
         assert record.user_id == user_id
-        assert record.checked_in_at.strftime("%H:%M") == "09:00"
-        assert record.checked_out_at.strftime("%H:%M") == "17:30"
+        # Corrections are entered in UAE local time but persisted in UTC.
+        assert record.checked_in_at.strftime("%H:%M") == "05:00"
+        assert record.checked_out_at.strftime("%H:%M") == "13:30"
         assert Notification.query.filter_by(user_id=user_id).count() == 1
+    assert b"09:00" in admin_client.get("/reports/attendance?from_date=2026-09-20&to_date=2026-09-20").data
 
 
 def test_reports_surface_selected_period_attendance_and_csv_export(client, app):

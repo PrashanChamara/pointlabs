@@ -26,8 +26,12 @@ from app.services.email import (
 from app.services.files import remove_private_profile_photo, remove_private_upload, store_profile_photo, store_uploaded_file
 from app.services.hr import (
     adjust_leave_balance, apply_approved_leave_balance, deactivate_resigned_employees,
-    get_or_create_leave_balance, leave_days_for_profile, restore_cancelled_leave_balance,
-    would_create_reporting_cycle,
+    get_or_create_leave_balance, leave_overlap_error, leave_request_quantity,
+    restore_cancelled_leave_balance, would_create_reporting_cycle,
+)
+from app.services.timezones import (
+    format_uae_date, format_uae_datetime, format_uae_time, uae_local_to_utc_naive,
+    uae_today, utc_now_naive, utc_to_uae,
 )
 from app.services.pdf import (
     generate_leave_confirmation_pdf, generate_payslip_pdf, leave_confirmation_pdf_path,
@@ -66,6 +70,53 @@ def _parse_optional_time(field_name):
         return time.fromisoformat(value)
     except ValueError:
         raise ValueError(f"{field_name.replace('_', ' ').title()} must be a valid time.")
+
+
+def _leave_form_values(profile, *, exclude_request_id=None):
+    """Parse and validate the common create/edit leave form without duplication."""
+    try:
+        start = date.fromisoformat(request.form.get("start_date", ""))
+    except ValueError:
+        raise ValueError("Choose a valid leave start date.")
+    duration_type = request.form.get("duration_type", "full_day")
+    half_day_session = request.form.get("half_day_session", "").strip().lower() or None
+    end_raw = request.form.get("end_date", "").strip()
+    try:
+        end = date.fromisoformat(end_raw) if end_raw else start
+    except ValueError:
+        raise ValueError("Choose a valid leave end date.")
+    leave_type_id = request.form.get(
+        "half_day_leave_type" if duration_type == "half_day" else "leave_type", type=int,
+    )
+    leave_type = db.session.get(LeaveType, leave_type_id)
+    if leave_type is None or not leave_type.is_active:
+        raise ValueError("Choose an active leave type.")
+    half_day_source_names = {"annual leave", "casual leave"}
+    if duration_type == "half_day" and leave_type.code not in {"ANNUAL", "CASUAL"} and leave_type.name.casefold() not in half_day_source_names:
+        raise ValueError("Half-day leave can only be deducted from Annual Leave or Casual Leave.")
+    if profile.resignation_date and uae_today() <= profile.resignation_date:
+        raise ValueError("Leave cannot be requested during a notice period.")
+    if leave_type.code == "ANNUAL" and profile.probation_end_date and start < profile.probation_end_date:
+        raise ValueError("Annual leave is unavailable until the recorded probation end date.")
+    end, days = leave_request_quantity(profile, start, end, duration_type, half_day_session)
+    overlap = leave_overlap_error(
+        current_user.id, start, end, duration_type, half_day_session, exclude_request_id,
+    )
+    if overlap:
+        raise ValueError(overlap)
+    balance = get_or_create_leave_balance(current_user, leave_type, start.year)
+    if leave_type.code != "LWP" and balance.available_days < days:
+        # Half-day leave has an explicitly chosen source: never silently turn
+        # it into LWP or another balance type.
+        if duration_type == "half_day":
+            raise ValueError(f"{leave_type.name} has only {balance.available_days:g} day(s) available; 0.5 day is required.")
+        lwp_type = LeaveType.query.filter_by(code="LWP", is_active=True).first()
+        if lwp_type:
+            leave_type = lwp_type
+            flash("The requested days exceed the available balance and were recorded as Leave Without Pay for review.")
+        else:
+            raise ValueError("The selected leave balance is insufficient.")
+    return start, end, days, leave_type, duration_type, (half_day_session if duration_type == "half_day" else None)
 
 
 def _valid_work_email(email):
@@ -238,7 +289,8 @@ def ensure_profile(user):
 @login_required
 def dashboard():
     pending = LeaveRequest.query.filter(LeaveRequest.status.in_(("submitted", "returned", "cancellation_requested"))).count() if current_user.can_approve_leave else 0
-    today = LeaveRequest.query.filter(LeaveRequest.status == "approved", LeaveRequest.start_date <= date.today(), LeaveRequest.end_date >= date.today()).all()
+    business_today = uae_today()
+    today = LeaveRequest.query.filter(LeaveRequest.status == "approved", LeaveRequest.start_date <= business_today, LeaveRequest.end_date >= business_today).all()
     notifications = Notification.query.filter_by(user_id=current_user.id, is_read=False).order_by(Notification.created_at.desc()).all()
     active_request_statuses = ("submitted", "resubmitted", "more_information_required", "in_review", "in_progress")
     request_query = OtherRequest.query.filter(OtherRequest.status.in_(active_request_statuses))
@@ -246,12 +298,12 @@ def dashboard():
     focus_tasks = WorkspaceTask.query.filter_by(user_id=current_user.id, completed_at=None).order_by(
         WorkspaceTask.due_at.is_(None), WorkspaceTask.due_at, WorkspaceTask.created_at.desc(),
     ).limit(4).all()
-    attendance_today = AttendanceRecord.query.filter_by(user_id=current_user.id, work_date=date.today()).first()
+    attendance_today = AttendanceRecord.query.filter_by(user_id=current_user.id, work_date=business_today).first()
     upcoming_birthdays = []
     if current_user.has_hr_access:
         for profile in EmployeeProfile.query.join(User, EmployeeProfile.user_id == User.id).filter(User.is_active.is_(True), EmployeeProfile.date_of_birth.isnot(None)).all():
-            birthday = next_birthday(profile.date_of_birth, date.today())
-            if birthday <= date.today() + timedelta(days=45):
+            birthday = next_birthday(profile.date_of_birth, business_today)
+            if birthday <= business_today + timedelta(days=45):
                 upcoming_birthdays.append((birthday, profile))
         upcoming_birthdays.sort(key=lambda item: item[0])
     announcements = WorkspaceNote.query.filter(
@@ -273,35 +325,16 @@ def dashboard():
 def leave():
     if request.method == "POST":
         try:
-            start, end = date.fromisoformat(request.form["start_date"]), date.fromisoformat(request.form["end_date"])
-        except (KeyError, ValueError):
-            flash("Choose valid leave dates.")
+            profile = ensure_profile(current_user)
+            start, end, days, leave_type, duration_type, half_day_session = _leave_form_values(profile)
+        except ValueError as error:
+            flash(str(error))
             return redirect(url_for("main.leave"))
-        if end < start:
-            flash("End date must be on or after the start date.")
-            return redirect(url_for("main.leave"))
-        leave_type = db.session.get(LeaveType, request.form.get("leave_type", type=int))
-        profile = ensure_profile(current_user)
-        if leave_type is None or not leave_type.is_active:
-            flash("Choose an active leave type.")
-            return redirect(url_for("main.leave"))
-        if profile.resignation_date and date.today() <= profile.resignation_date:
-            flash("Leave cannot be requested during a notice period.")
-            return redirect(url_for("main.leave"))
-        if leave_type.code == "ANNUAL" and profile.probation_end_date and start < profile.probation_end_date:
-            flash("Annual leave is unavailable until the recorded probation end date.")
-            return redirect(url_for("main.leave"))
-        days = leave_days_for_profile(profile, start, end)
-        if days <= 0:
-            flash("The selected period contains no working days after weekends and public holidays.")
-            return redirect(url_for("main.leave"))
-        balance = get_or_create_leave_balance(current_user, leave_type, start.year)
-        if leave_type.code != "LWP" and balance.available_days < days:
-            lwp_type = LeaveType.query.filter_by(code="LWP", is_active=True).first()
-            if lwp_type:
-                leave_type = lwp_type
-                flash("The requested days exceed the available balance and were recorded as Leave Without Pay for review.")
-        item = LeaveRequest(user_id=current_user.id, leave_type_id=leave_type.id, start_date=start, end_date=end, days=days, reason=request.form.get("reason", "").strip() or None)
+        item = LeaveRequest(
+            user_id=current_user.id, leave_type_id=leave_type.id, start_date=start,
+            end_date=end, days=days, duration_type=duration_type,
+            half_day_session=half_day_session, reason=request.form.get("reason", "").strip() or None,
+        )
         db.session.add(item)
         db.session.flush()
         try:
@@ -312,19 +345,28 @@ def leave():
             return redirect(url_for("main.leave"))
         for assignment in approval_case.assignments:
             if assignment.status == "pending":
-                db.session.add(Notification(user_id=assignment.assignee_id, message=f"{display_name(current_user)} submitted a {leave_type.name} request for your approval."))
+                db.session.add(Notification(user_id=assignment.assignee_id, message=f"{display_name(current_user)} submitted a {leave_type.name} · {item.duration_label} ({item.days_label}) request for your approval."))
         approval_recipient_ids = [assignment.assignee_id for assignment in approval_case.assignments if assignment.status == "pending"]
         db.session.commit()
         _email_system_notification_recipients(
             approval_recipient_ids,
             "Pointlabs One · Leave approval required",
-            f"{display_name(current_user)} submitted a {leave_type.name} request for your approval. Sign in to Pointlabs One to review it.",
+            f"{display_name(current_user)} submitted a {leave_type.name} · {item.duration_label} ({item.days_label}) request for your approval. Sign in to Pointlabs One to review it.",
         )
         flash("Leave request submitted for review.")
         return redirect(url_for("main.leave"))
-    balances = [get_or_create_leave_balance(current_user, leave_type) for leave_type in LeaveType.query.filter_by(is_active=True).all()]
+    leave_types = LeaveType.query.filter_by(is_active=True).all()
+    balances = [get_or_create_leave_balance(current_user, leave_type) for leave_type in leave_types]
     db.session.commit()
-    return render_template("leave.html", requests=LeaveRequest.query.filter_by(user_id=current_user.id).order_by(LeaveRequest.created_at.desc()).all(), leave_types=LeaveType.query.filter_by(is_active=True).all(), balances=balances)
+    half_day_leave_types = [
+        leave_type for leave_type in leave_types
+        if leave_type.code in {"ANNUAL", "CASUAL"}
+        or leave_type.name.casefold() in {"annual leave", "casual leave"}
+    ]
+    return render_template(
+        "leave.html", requests=LeaveRequest.query.filter_by(user_id=current_user.id).order_by(LeaveRequest.created_at.desc()).all(),
+        leave_types=leave_types, half_day_leave_types=half_day_leave_types, balances=balances,
+    )
 
 
 @bp.post("/leave/<int:request_id>/edit")
@@ -337,37 +379,16 @@ def edit_leave(request_id):
     if item.status not in {"submitted", "returned"}:
         return "This leave request can no longer be edited", 409
     try:
-        start = date.fromisoformat(request.form.get("start_date", ""))
-        end = date.fromisoformat(request.form.get("end_date", ""))
-    except ValueError:
-        flash("Choose valid leave dates.")
+        profile = ensure_profile(current_user)
+        start, end, days, leave_type, duration_type, half_day_session = _leave_form_values(
+            profile, exclude_request_id=item.id,
+        )
+    except ValueError as error:
+        flash(str(error))
         return redirect(url_for("main.leave"))
-    if end < start:
-        flash("End date must be on or after the start date.")
-        return redirect(url_for("main.leave"))
-    leave_type = db.session.get(LeaveType, request.form.get("leave_type", type=int))
-    if leave_type is None or not leave_type.is_active:
-        flash("Choose an active leave type.")
-        return redirect(url_for("main.leave"))
-    profile = ensure_profile(current_user)
-    if profile.resignation_date and date.today() <= profile.resignation_date:
-        flash("Leave cannot be requested during a notice period.")
-        return redirect(url_for("main.leave"))
-    if leave_type.code == "ANNUAL" and profile.probation_end_date and start < profile.probation_end_date:
-        flash("Annual leave is unavailable until the recorded probation end date.")
-        return redirect(url_for("main.leave"))
-    days = leave_days_for_profile(profile, start, end)
-    if days <= 0:
-        flash("The selected period contains no working days after weekends and public holidays.")
-        return redirect(url_for("main.leave"))
-    balance = get_or_create_leave_balance(current_user, leave_type, start.year)
-    if leave_type.code != "LWP" and balance.available_days < days:
-        lwp_type = LeaveType.query.filter_by(code="LWP", is_active=True).first()
-        if lwp_type:
-            leave_type = lwp_type
-            flash("The revised days exceed the available balance and were recorded as Leave Without Pay for review.")
     item.leave_type_id = leave_type.id
     item.start_date, item.end_date, item.days = start, end, days
+    item.duration_type, item.half_day_session = duration_type, half_day_session
     item.reason = request.form.get("reason", "").strip() or None
     item.status, item.reviewer_comment = "submitted", None
     approval_case = case_for_subject("leave", item.id)
@@ -448,9 +469,9 @@ def review_leave(request_id, action):
     employee_name = display_name(item.user)
     db.session.add(AuditEvent(
         actor_id=current_user.id, entity_type="leave_request", entity_id=item.id,
-        action=result, summary=f"{result.title()} {item.leave_type.name} leave request for {employee_name}.",
+        action=result, summary=f"{result.title()} {item.leave_type.name} {item.duration_label} ({item.days_label}) leave request for {employee_name}.",
     ))
-    message = f"{employee_name}'s {item.leave_type.name} leave request was {result}."
+    message = f"{employee_name}'s {item.leave_type.name} {item.duration_label} ({item.days_label}) leave request was {result}."
     db.session.add(Notification(user_id=item.user_id, message=message))
     db.session.commit()
     if result == "approved" and item.confirmation_stored_path and item.user.email:
@@ -625,13 +646,13 @@ def review_attendance_change(change_id):
         record = AttendanceRecord.query.filter_by(
             user_id=change.user_id, work_date=change.attendance_date,
         ).first()
-        check_in_time = change.requested_check_in_time or (record.checked_in_at.time() if record else None)
-        check_out_time = change.requested_check_out_time or (record.checked_out_at.time() if record and record.checked_out_at else None)
+        check_in_time = change.requested_check_in_time or (utc_to_uae(record.checked_in_at).time() if record else None)
+        check_out_time = change.requested_check_out_time or (utc_to_uae(record.checked_out_at).time() if record and record.checked_out_at else None)
         if check_in_time is None:
             flash("A check-in time is required to create or correct an attendance record.")
             return redirect(url_for("main.approvals"))
-        checked_in_at = datetime.combine(change.attendance_date, check_in_time)
-        checked_out_at = datetime.combine(change.attendance_date, check_out_time) if check_out_time else None
+        checked_in_at = uae_local_to_utc_naive(change.attendance_date, check_in_time)
+        checked_out_at = uae_local_to_utc_naive(change.attendance_date, check_out_time) if check_out_time else None
         if checked_out_at and checked_out_at <= checked_in_at:
             flash("Check-out time must be later than check-in time.")
             return redirect(url_for("main.approvals"))
@@ -652,7 +673,7 @@ def review_attendance_change(change_id):
             if checked_out_at:
                 record.check_out_note = "Corrected through approved attendance request."
 
-    now = datetime.utcnow()
+    now = utc_now_naive()
     change.status = action
     change.reviewer_id = current_user.id
     change.reviewer_comment = comment or None
@@ -707,7 +728,7 @@ def _complete_designation_approval(case, action, comment):
             except Exception:
                 current_app.logger.exception("Leave confirmation PDF generation failed for leave request %s", subject.id)
                 subject.confirmation_generation_error = "The leave confirmation document could not be generated."
-            db.session.add(Notification(user_id=subject.user_id, message="Your leave request has been approved."))
+            db.session.add(Notification(user_id=subject.user_id, message=f"Your {subject.leave_type.name} {subject.duration_label} ({subject.days_label}) leave request has been approved."))
         else:
             subject.status = "in_review"
             db.session.add(OtherRequestActivity(
@@ -740,7 +761,9 @@ def _complete_designation_approval(case, action, comment):
         entity_type=case.subject_type,
         entity_id=subject.id,
         action=f"designation_approval_{action}",
-        summary=f"Designation approval action: {action.replace('_', ' ')}.",
+        summary=(f"Designation approval action: {action.replace('_', ' ')}"
+                 f" for {subject.leave_type.name} {subject.duration_label} ({subject.days_label})."
+                 if case.subject_type == "leave" else f"Designation approval action: {action.replace('_', ' ')}."),
     ))
     return subject
 
@@ -1314,11 +1337,11 @@ def workspace():
 @bp.route("/attendance", methods=["GET", "POST"])
 @login_required
 def attendance():
-    today = date.today()
+    today = uae_today()
     record = AttendanceRecord.query.filter_by(user_id=current_user.id, work_date=today).first()
     if request.method == "POST":
         action = request.form.get("action")
-        now = datetime.utcnow()
+        now = utc_now_naive()
         if action == "check-in":
             if record:
                 flash("You have already checked in today.")
@@ -1345,22 +1368,22 @@ def attendance_export():
     if denied:
         return denied
     try:
-        from_date = date.fromisoformat(request.args.get("from_date", "")) if request.args.get("from_date") else date.today().replace(day=1)
-        to_date = date.fromisoformat(request.args.get("to_date", "")) if request.args.get("to_date") else date.today()
+        from_date = date.fromisoformat(request.args.get("from_date", "")) if request.args.get("from_date") else uae_today().replace(day=1)
+        to_date = date.fromisoformat(request.args.get("to_date", "")) if request.args.get("to_date") else uae_today()
     except ValueError:
         return "Invalid date range", 400
     if to_date < from_date:
         return "Invalid date range", 400
     term = request.args.get("q", "").strip()
     stream = StringIO(); writer = csv.writer(stream)
-    writer.writerow(["Employee Code", "Employee", "Designation", "Department", "Location", "Work Date", "Checked In", "Checked Out", "Hours Worked", "Correction Status", "Approved/Rejected By", "Correction Comment"])
+    writer.writerow(["Employee Code", "Employee", "Designation", "Department", "Location", "Work Date (UAE)", "Checked In (UAE)", "Checked Out (UAE)", "Hours Worked", "Correction Status", "Approved/Rejected By", "Correction Comment"])
     records = _attendance_report_query(from_date, to_date, term).order_by(AttendanceRecord.work_date, AttendanceRecord.user_id).all()
     changes = _latest_attendance_changes(records)
     for item in records:
         profile = item.user.employee_profile
         hours = round((item.checked_out_at - item.checked_in_at).total_seconds() / 3600, 2) if item.checked_out_at else ""
         change = changes.get((item.user_id, item.work_date))
-        writer.writerow([profile.employee_code if profile else "", profile.full_name if profile else item.user.username, profile.designation.name if profile and profile.designation else "", profile.department.name if profile and profile.department else "", profile.location.name if profile and profile.location else "", item.work_date.isoformat(), item.checked_in_at.isoformat(sep=" "), item.checked_out_at.isoformat(sep=" ") if item.checked_out_at else "", hours, change.status if change else "", display_name(change.reviewer) if change and change.reviewer else "", change.reviewer_comment if change else ""])
+        writer.writerow([profile.employee_code if profile else "", profile.full_name if profile else item.user.username, profile.designation.name if profile and profile.designation else "", profile.department.name if profile and profile.department else "", profile.location.name if profile and profile.location else "", format_uae_date(item.checked_in_at), format_uae_time(item.checked_in_at), format_uae_time(item.checked_out_at) if item.checked_out_at else "", hours, change.status if change else "", display_name(change.reviewer) if change and change.reviewer else "", change.reviewer_comment if change else ""])
     return send_file(BytesIO(stream.getvalue().encode()), mimetype="text/csv", as_attachment=True, download_name=f"pointlabs-attendance-{from_date}-{to_date}.csv")
 
 
@@ -1477,10 +1500,10 @@ def reports():
 
 def _report_date_range():
     try:
-        from_date = date.fromisoformat(request.args.get("from_date")) if request.args.get("from_date") else date.today().replace(month=1, day=1)
-        to_date = date.fromisoformat(request.args.get("to_date")) if request.args.get("to_date") else date.today()
+        from_date = date.fromisoformat(request.args.get("from_date")) if request.args.get("from_date") else uae_today().replace(month=1, day=1)
+        to_date = date.fromisoformat(request.args.get("to_date")) if request.args.get("to_date") else uae_today()
     except ValueError:
-        from_date, to_date = date.today().replace(month=1, day=1), date.today()
+        from_date, to_date = uae_today().replace(month=1, day=1), uae_today()
     if to_date < from_date:
         from_date, to_date = to_date, from_date
     return from_date, to_date
@@ -1543,10 +1566,10 @@ def leave_report():
     from_date, to_date = _report_date_range()
     term = request.args.get("q", "").strip()
     stream = StringIO(); writer = csv.writer(stream)
-    writer.writerow(["Employee", "Employee Code", "Designation", "Leave Type", "Start", "End", "Days", "Status", "Approved By", "Reviewer Comment"])
+    writer.writerow(["Employee", "Employee Code", "Designation", "Leave Type", "Duration", "Start", "End", "Days", "Status", "Approved By", "Reviewer Comment"])
     for item in _leave_request_report_query(from_date, to_date, term).all():
         profile = item.user.employee_profile
-        writer.writerow([display_name(item.user), profile.employee_code if profile else "", profile.designation.name if profile and profile.designation else "", item.leave_type.name, item.start_date, item.end_date, item.days, item.status, display_name(item.approver) if item.approver else "", item.reviewer_comment or ""])
+        writer.writerow([display_name(item.user), profile.employee_code if profile else "", profile.designation.name if profile and profile.designation else "", item.leave_type.name, item.duration_label, item.start_date, item.end_date, item.days_label, item.status, display_name(item.approver) if item.approver else "", item.reviewer_comment or ""])
     return send_file(BytesIO(stream.getvalue().encode()), mimetype="text/csv", as_attachment=True, download_name="pointlabs-leave-report.csv")
 
 
@@ -1879,7 +1902,7 @@ def other_requests():
                 db.session.rollback()
                 flash("Choose the attendance date and enter the check-in time, check-out time, or both.")
                 return redirect(url_for("main.other_requests"))
-            if attendance_date > date.today():
+            if attendance_date > uae_today():
                 db.session.rollback()
                 flash("An attendance correction cannot be requested for a future date.")
                 return redirect(url_for("main.other_requests"))

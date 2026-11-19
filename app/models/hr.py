@@ -37,6 +37,10 @@ class LeaveRequest(db.Model):
     start_date = db.Column(db.Date, nullable=False)
     end_date = db.Column(db.Date, nullable=False)
     days = db.Column(db.Float, nullable=False)
+    # Existing requests are full-day requests.  Half-day requests retain the
+    # normal leave type and amount, with only this small amount of metadata.
+    duration_type = db.Column(db.String(20), nullable=False, default="full_day")
+    half_day_session = db.Column(db.String(20), nullable=True)
     reason = db.Column(db.Text, nullable=True)
     status = db.Column(db.String(30), nullable=False, default="submitted")
     reviewer_comment = db.Column(db.Text, nullable=True)
@@ -58,6 +62,18 @@ class LeaveRequest(db.Model):
     leave_type = db.relationship("LeaveType")
     approver = db.relationship("User", foreign_keys=[approver_id])
     cancellation_reviewer = db.relationship("User", foreign_keys=[cancellation_reviewer_id])
+
+    @property
+    def duration_label(self):
+        if self.duration_type == "half_day":
+            return f"Half Day - {(self.half_day_session or '').title()}"
+        return "Full Day"
+
+    @property
+    def days_label(self):
+        amount = float(self.days or 0)
+        rendered = f"{amount:g}"
+        return f"{rendered} day" if amount in {0.5, 1} else f"{rendered} days"
 
 
 class EmployeeDocument(db.Model):

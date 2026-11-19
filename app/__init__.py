@@ -25,6 +25,13 @@ def create_app(config_name="development"):
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
 
+    # Persisted attendance timestamps remain UTC.  Templates use these filters
+    # at the presentation boundary so UAE business time is consistent.
+    from app.services.timezones import format_uae_date, format_uae_datetime, format_uae_time
+    app.add_template_filter(format_uae_time, "uae_time")
+    app.add_template_filter(format_uae_date, "uae_date")
+    app.add_template_filter(format_uae_datetime, "uae_datetime")
+
     @app.get("/service-worker.js")
     def service_worker():
         response = send_from_directory(app.static_folder, "service-worker.js", mimetype="application/javascript")

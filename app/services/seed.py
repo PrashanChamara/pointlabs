@@ -1,4 +1,5 @@
 from app.extensions import db
+from sqlalchemy import func
 from app.models.organization import Designation
 from app.models.user import EmployeeProfile, User
 from app.models.hr import LeaveType, RequestType
@@ -12,6 +13,11 @@ REPORTING = {"Chief Executive Officer", "Chief Finance & Compliance Officer", "C
 STANDARD_LEAVE_TYPES = {
     "Annual Leave": ("ANNUAL", 22, "monthly"),
     "Sick Leave": ("SICK", 7, "annual"),
+    # No entitlement policy was supplied for Casual Leave.  It is therefore
+    # deliberately created as a configurable annual balance with zero days;
+    # HR can grant the organisation's approved entitlement through the normal
+    # leave-type/balance administration rather than receiving an invented one.
+    "Casual Leave": ("CASUAL", 0, "annual"),
     "Maternity Leave": ("MATERNITY", 84, "event"),
     "Paternity Leave": ("PATERNITY", 3, "event"),
     "Leave Without Pay": ("LWP", 0, "none"),
@@ -44,11 +50,15 @@ def seed_reference_data(password):
             )
         )
     for name, (code, days, accrual) in STANDARD_LEAVE_TYPES.items():
-        item = LeaveType.query.filter_by(name=name).first() or LeaveType(name=name)
+        item = LeaveType.query.filter(func.lower(LeaveType.name) == name.casefold()).first()
+        is_new = item is None
+        item = item or LeaveType(name=name, default_days=days, accrual_method=accrual)
         if not (item.code or "").strip():
             item.code = code
-        item.default_days, item.accrual_method = days, accrual
-        item.requires_manager_approval = True
+        # Reference seeding repairs missing identifiers, but must never reset
+        # administrator-owned policy values on an established organisation.
+        if is_new:
+            item.requires_manager_approval = True
         db.session.add(item)
     for name, description in STANDARD_REQUEST_TYPES.items():
         if RequestType.query.filter_by(name=name).first() is None:

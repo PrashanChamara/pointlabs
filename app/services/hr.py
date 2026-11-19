@@ -84,6 +84,55 @@ def leave_days_for_profile(profile, start_date, end_date):
     )
 
 
+def leave_request_quantity(profile, start_date, end_date, duration_type, half_day_session):
+    """Validate a leave duration and return its canonical end date and quantity.
+
+    The route intentionally delegates this to the domain layer so creation and
+    editing cannot drift apart.
+    """
+    if duration_type not in {"full_day", "half_day"}:
+        raise ValueError("Choose a valid leave duration.")
+    if end_date < start_date:
+        raise ValueError("End date must be on or after the start date.")
+    if duration_type == "half_day":
+        if half_day_session not in {"morning", "afternoon"}:
+            raise ValueError("Choose Morning or Afternoon for a half-day request.")
+        if end_date != start_date:
+            raise ValueError("A half-day request must start and end on the same date.")
+        if leave_days_for_profile(profile, start_date, start_date) <= 0:
+            raise ValueError("The selected half day is not a working day after weekends and public holidays.")
+        return start_date, 0.5
+    days = leave_days_for_profile(profile, start_date, end_date)
+    if days <= 0:
+        raise ValueError("The selected period contains no working days after weekends and public holidays.")
+    return end_date, float(days)
+
+
+def leave_overlap_error(user_id, start_date, end_date, duration_type, half_day_session, exclude_request_id=None):
+    """Return an overlap message or ``None`` for an eligible leave period.
+
+    A morning and afternoon half-day may coexist.  Any full-day request, or a
+    duplicate session, conflicts with an active request for the same date.
+    """
+    query = LeaveRequest.query.filter(
+        LeaveRequest.user_id == user_id,
+        LeaveRequest.status.notin_(("rejected", "cancelled")),
+        LeaveRequest.start_date <= end_date,
+        LeaveRequest.end_date >= start_date,
+    )
+    if exclude_request_id:
+        query = query.filter(LeaveRequest.id != exclude_request_id)
+    existing = query.all()
+    if duration_type == "full_day":
+        return "This period overlaps an existing leave request." if existing else None
+    for item in existing:
+        if item.duration_type != "half_day":
+            return "This half day overlaps an existing full-day leave request."
+        if item.start_date == start_date and item.half_day_session == half_day_session:
+            return f"You already have a {half_day_session} half-day leave request for this date."
+    return None
+
+
 def _leave_code(leave_type):
     return leave_type.code or leave_type.name.upper().replace(" ", "_").replace("-", "_")
 
