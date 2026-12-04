@@ -24,6 +24,18 @@ def test_invalid_login_keeps_the_branded_sign_in_experience(client):
     assert b"Invalid credentials" not in response.data
 
 
+def test_login_uses_the_pointlabs_connect_reference_hierarchy(client):
+    response = client.get("/auth/login")
+
+    assert response.status_code == 200
+    assert b"Pointlabs Connect" in response.data
+    assert b"People" in response.data
+    assert b"Performance" in response.data
+    assert b"Growth" in response.data
+    assert b"login-capabilities" in response.data
+    assert b"login-product-lockup" in response.data
+
+
 def test_login_accepts_registered_email_as_user_id(client, app):
     with app.app_context():
         user = User(
@@ -124,7 +136,7 @@ def test_login_form_has_a_csrf_token_and_accepts_it_when_enabled(client, app):
     assert b"login-layout" in page.data
     assert b"brand-mark" not in page.data
     assert b"logo-light.png" not in page.data
-    assert b'class="login-system-logo"' in page.data
+    assert b'class="login-product-lockup"' in page.data
     token = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
     response = client.post("/auth/login", data={"username": "admin", "password": "admin123", "csrf_token": token})
     assert response.status_code == 302
@@ -137,4 +149,4 @@ def test_root_service_worker_is_available_for_the_installed_app(client):
     assert response.status_code == 200
     assert response.mimetype == "application/javascript"
     assert response.headers["Service-Worker-Allowed"] == "/"
-    assert b"pointlabs-connect-shell-v16" in response.data
+    assert b"pointlabs-connect-shell-v17" in response.data
