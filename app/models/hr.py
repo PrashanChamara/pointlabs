@@ -66,7 +66,11 @@ class LeaveRequest(db.Model):
     @property
     def duration_label(self):
         if self.duration_type == "half_day":
-            return f"Half Day - {(self.half_day_session or '').title()}"
+            sessions = {
+                "morning": "AM Half Day",
+                "afternoon": "PM Half Day",
+            }
+            return sessions.get(self.half_day_session, "Half Day")
         return "Full Day"
 
     @property

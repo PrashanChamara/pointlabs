@@ -1,4 +1,4 @@
-"""Branded email delivery for Pointlabs One transactional workflows."""
+"""Branded email delivery for Pointlabs Connect transactional workflows."""
 
 from email.message import EmailMessage
 from email.utils import formataddr
@@ -23,7 +23,7 @@ def send_email(to_address, subject, body, template_name="emails/notice.html", at
         **context,
     )
     message = EmailMessage()
-    message["From"] = formataddr(("Pointlabs One", config["SMTP_FROM"]))
+    message["From"] = formataddr(("Pointlabs Connect", config["SMTP_FROM"]))
     message["To"] = to_address
     message["Subject"] = subject
     message.set_content(body)
@@ -46,7 +46,7 @@ def send_email(to_address, subject, body, template_name="emails/notice.html", at
             payload = Path(path).read_bytes()
             maintype, subtype = mime_type.split("/", 1)
         except (OSError, ValueError):
-            current_app.logger.exception("Pointlabs One email attachment could not be read: %s", filename)
+            current_app.logger.exception("Pointlabs Connect email attachment could not be read: %s", filename)
             return False
         message.add_attachment(payload, maintype=maintype, subtype=subtype, filename=filename)
 
@@ -57,7 +57,7 @@ def send_email(to_address, subject, body, template_name="emails/notice.html", at
                 smtp.login(config["SMTP_USERNAME"], config.get("SMTP_PASSWORD", ""))
             smtp.send_message(message)
     except (OSError, smtplib.SMTPException):
-        current_app.logger.exception("Pointlabs One email delivery failed: %s", subject)
+        current_app.logger.exception("Pointlabs Connect email delivery failed: %s", subject)
         return False
     return True
 
@@ -65,8 +65,8 @@ def send_email(to_address, subject, body, template_name="emails/notice.html", at
 def send_password_reset_email(to_address, code):
     return send_email(
         to_address,
-        "Pointlabs One password reset",
-        f"Your Pointlabs One verification code is {code}. It expires in 15 minutes.",
+        "Pointlabs Connect password reset",
+        f"Your Pointlabs Connect verification code is {code}. It expires in 15 minutes.",
         "emails/password_reset.html",
         code=code,
         preheader="Use this secure code to reset your password.",
@@ -79,7 +79,7 @@ def send_leave_status_email(to_address, employee_name, leave_type, status, comme
         message += f" Note: {comment}"
     return send_email(
         to_address,
-        f"Pointlabs One · Leave {status}",
+        f"Pointlabs Connect · Leave {status}",
         message,
         "emails/leave_status.html",
         employee_name=employee_name,
@@ -93,8 +93,8 @@ def send_leave_status_email(to_address, employee_name, leave_type, status, comme
 def send_message_email(to_address, sender_name, message_body):
     return send_email(
         to_address,
-        "Pointlabs One · New message",
-        f"{sender_name} sent you a message in Pointlabs One.\n\n{message_body}",
+        "Pointlabs Connect · New message",
+        f"{sender_name} sent you a message in Pointlabs Connect.\n\n{message_body}",
         "emails/new_message.html",
         sender_name=sender_name,
         message_body=message_body,
@@ -124,11 +124,11 @@ def send_welcome_email(to_address, employee_name, username, temporary_password):
     """Deliver the initial credentials after the account transaction is committed."""
     return send_email(
         to_address,
-        "Welcome to Pointlabs One",
-        f"Hello {employee_name},\n\nWelcome to Pointlabs One. Your User ID is {username}. "
+        "Welcome to Pointlabs Connect",
+        f"Hello {employee_name},\n\nWelcome to Pointlabs Connect. Your User ID is {username}. "
         f"Your temporary password is {temporary_password}. Please sign in and change it immediately.",
         "emails/notice.html",
-        preheader="Your Pointlabs One account is ready.",
+        preheader="Your Pointlabs Connect account is ready.",
     )
 
 

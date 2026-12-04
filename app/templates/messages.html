@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Messages · Pointlabs One{% endblock %}
+{% block title %}Messages · Pointlabs Connect{% endblock %}
 {% block content %}
 <section class="page-head"><div><div class="eyebrow">POINTLABS CONNECT</div><h1>Messages</h1><p>Private conversations and read-only system updates in one secure inbox.</p></div></section>
 <section class="messenger">
@@ -11,10 +11,10 @@
   </aside>
   <article class="thread-panel">
     {% if show_notifications %}
-      <header class="thread-head"><span class="avatar">✦</span><div><h2>System notifications</h2><p>Read-only operational updates from Pointlabs One</p></div><span class="online-state">All opened</span></header>
+      <header class="thread-head"><span class="avatar">✦</span><div><h2>System notifications</h2><p>Read-only operational updates from Pointlabs Connect</p></div><span class="online-state">All opened</span></header>
       <div class="message-stream notification-stream">{% for notification in system_notifications %}<div class="message-bubble system"><p>{{ notification.message }}</p><small>{{ notification.created_at.strftime('%d %b · %H:%M') }}</small></div>{% else %}<div class="empty-state"><div class="empty-orb">✓</div><b>You’re up to date</b><p>New system updates will appear here.</p></div>{% endfor %}</div>
     {% elif selected %}
-      <header class="thread-head"><span class="avatar">{{ (selected.employee_profile.full_name if selected.employee_profile else selected.username)[:1] }}</span><div><h2>{{ selected.employee_profile.full_name if selected.employee_profile else selected.username }}</h2><p>{{ selected.email or 'Available in Pointlabs One' }}</p></div><span class="online-state">● Online workspace</span></header>
+      <header class="thread-head"><span class="avatar">{{ (selected.employee_profile.full_name if selected.employee_profile else selected.username)[:1] }}</span><div><h2>{{ selected.employee_profile.full_name if selected.employee_profile else selected.username }}</h2><p>{{ selected.email or 'Available in Pointlabs Connect' }}</p></div><span class="online-state">● Online workspace</span></header>
       <div class="message-stream">{% for message in thread %}<div class="message-bubble {% if message.sender_id == current_user.id %}mine{% endif %}"><p>{{ message.body }}</p><small>{{ message.created_at.strftime('%d %b · %H:%M') }}{% if message.sender_id == current_user.id %} · Sent{% endif %}</small></div>{% else %}<div class="empty-state"><div class="empty-orb">✦</div><b>Start the conversation</b><p>Send {{ selected.employee_profile.full_name if selected.employee_profile else selected.username }} a message.</p></div>{% endfor %}</div>
       <form class="message-composer" method="post"><input type="hidden" name="recipient_id" value="{{ selected.id }}"><textarea name="body" placeholder="Write a message…" required></textarea><button class="primary-action" aria-label="Send message">Send <span>↗</span></button></form>
     {% else %}<div class="empty-state"><div class="empty-orb">✦</div><b>Your inbox is ready</b><p>Select a colleague or open system notifications.</p></div>{% endif %}

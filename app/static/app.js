@@ -80,30 +80,25 @@ if (attendanceRequestType && attendanceRequestFields) {
   toggleAttendanceFields();
 }
 
-const leaveRequestForm = document.querySelector('[data-leave-request-form]');
-if (leaveRequestForm) {
-  const duration = leaveRequestForm.querySelector('[data-leave-duration]');
-  const halfDayFields = leaveRequestForm.querySelector('[data-half-day-fields]');
-  const halfDaySession = leaveRequestForm.querySelector('[data-half-day-session]');
-  const halfDayLeaveType = leaveRequestForm.querySelector('[data-half-day-leave-type]');
-  const fullDayField = leaveRequestForm.querySelector('[data-full-day-field]');
+document.querySelectorAll('[data-leave-request-form]').forEach((leaveRequestForm) => {
+  const leaveType = leaveRequestForm.querySelector('[data-leave-type]');
   const endField = leaveRequestForm.querySelector('[data-end-date-field]');
   const startDate = leaveRequestForm.querySelector('[data-leave-start-date]');
   const endDate = leaveRequestForm.querySelector('[data-leave-end-date]');
-  const syncLeaveDuration = () => {
-    const halfDay = duration?.value === 'half_day';
-    halfDayFields.hidden = !halfDay;
-    halfDaySession.disabled = !halfDay;
-    halfDayLeaveType.disabled = !halfDay;
-    halfDaySession.required = halfDay;
-    fullDayField.hidden = halfDay;
-    endField.hidden = halfDay;
-    endDate.required = !halfDay;
-    if (halfDay && startDate.value) endDate.value = startDate.value;
+  const halfDayHint = leaveRequestForm.querySelector('[data-half-day-hint]');
+  const syncLeaveType = () => {
+    const halfDay = ['am_half_day', 'pm_half_day'].includes(leaveType?.value);
+    if (endField) endField.hidden = halfDay;
+    if (endDate) {
+      endDate.disabled = halfDay;
+      endDate.required = !halfDay;
+      if (halfDay && startDate?.value) endDate.value = startDate.value;
+    }
+    if (halfDayHint) halfDayHint.hidden = !halfDay;
   };
-  duration?.addEventListener('change', syncLeaveDuration);
+  leaveType?.addEventListener('change', syncLeaveType);
   startDate?.addEventListener('change', () => {
-    if (duration?.value === 'half_day') endDate.value = startDate.value;
+    if (['am_half_day', 'pm_half_day'].includes(leaveType?.value) && endDate) endDate.value = startDate.value;
   });
-  syncLeaveDuration();
-}
+  syncLeaveType();
+});

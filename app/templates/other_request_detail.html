@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}{{ item.category }} · Pointlabs One{% endblock %}
+{% block title %}{{ item.category }} · Pointlabs Connect{% endblock %}
 {% block content %}
 <section class="page-head"><div><div class="eyebrow">HR REQUEST #{{ item.id }}</div><h1>{{ item.category }}</h1><p>{{ item.subject or 'Request submitted ' ~ item.created_at.strftime('%d %b %Y') }}</p></div><span class="status {{ item.status }}">{{ item.status|replace('_', ' ')|title }}</span></section>
 <div class="dashboard-grid"><article class="panel"><span class="section-kicker">REQUEST DETAILS</span><p class="request-details">{{ item.details }}</p>

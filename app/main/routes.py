@@ -72,31 +72,80 @@ def _parse_optional_time(field_name):
         raise ValueError(f"{field_name.replace('_', ' ').title()} must be a valid time.")
 
 
+HALF_DAY_LEAVE_CHOICES = {
+    "am_half_day": "morning",
+    "pm_half_day": "afternoon",
+}
+
+
+def _active_annual_leave_type():
+    """Return the tenant's single configured Annual Leave type or a safe error.
+
+    Codes are the preferred durable reference, but older tenants can have a
+    valid custom code on their uniquely named Annual Leave type.  Never guess
+    when the configuration is absent or ambiguous.
+    """
+    active_types = LeaveType.query.filter_by(is_active=True).all()
+    coded = [
+        leave_type for leave_type in active_types
+        if (leave_type.code or "").strip().upper() == "ANNUAL"
+    ]
+    if len(coded) == 1:
+        return coded[0], None
+    if len(coded) > 1:
+        return None, "Annual Leave configuration is ambiguous. Ask an administrator to review active leave types."
+    named = [
+        leave_type for leave_type in active_types
+        if leave_type.name.strip().casefold() == "annual leave"
+    ]
+    if len(named) == 1:
+        return named[0], None
+    if len(named) > 1:
+        return None, "Annual Leave configuration is ambiguous. Ask an administrator to review active leave types."
+    return None, "Annual Leave is not configured. Ask an administrator to add an active Annual Leave type."
+
+
+def _is_annual_leave_type(leave_type):
+    return (
+        (leave_type.code or "").strip().upper() == "ANNUAL"
+        or leave_type.name.strip().casefold() == "annual leave"
+    )
+
+
 def _leave_form_values(profile, *, exclude_request_id=None):
     """Parse and validate the common create/edit leave form without duplication."""
     try:
         start = date.fromisoformat(request.form.get("start_date", ""))
     except ValueError:
         raise ValueError("Choose a valid leave start date.")
-    duration_type = request.form.get("duration_type", "full_day")
-    half_day_session = request.form.get("half_day_session", "").strip().lower() or None
-    end_raw = request.form.get("end_date", "").strip()
-    try:
-        end = date.fromisoformat(end_raw) if end_raw else start
-    except ValueError:
-        raise ValueError("Choose a valid leave end date.")
-    leave_type_id = request.form.get(
-        "half_day_leave_type" if duration_type == "half_day" else "leave_type", type=int,
-    )
-    leave_type = db.session.get(LeaveType, leave_type_id)
-    if leave_type is None or not leave_type.is_active:
-        raise ValueError("Choose an active leave type.")
-    half_day_source_names = {"annual leave", "casual leave"}
-    if duration_type == "half_day" and leave_type.code not in {"ANNUAL", "CASUAL"} and leave_type.name.casefold() not in half_day_source_names:
-        raise ValueError("Half-day leave can only be deducted from Annual Leave or Casual Leave.")
+    leave_type_choice = request.form.get("leave_type", "").strip()
+    if leave_type_choice in HALF_DAY_LEAVE_CHOICES:
+        duration_type = "half_day"
+        half_day_session = HALF_DAY_LEAVE_CHOICES[leave_type_choice]
+        leave_type, annual_error = _active_annual_leave_type()
+        if annual_error:
+            raise ValueError(annual_error)
+        # A browser may omit disabled inputs or a request may be forged.  The
+        # canonical half-day record is always exactly one date either way.
+        end = start
+    else:
+        try:
+            leave_type_id = int(leave_type_choice)
+        except (TypeError, ValueError):
+            raise ValueError("Choose a valid leave type.")
+        leave_type = db.session.get(LeaveType, leave_type_id)
+        if leave_type is None or not leave_type.is_active:
+            raise ValueError("Choose an active leave type.")
+        duration_type = "full_day"
+        half_day_session = None
+        end_raw = request.form.get("end_date", "").strip()
+        try:
+            end = date.fromisoformat(end_raw) if end_raw else start
+        except ValueError:
+            raise ValueError("Choose a valid leave end date.")
     if profile.resignation_date and uae_today() <= profile.resignation_date:
         raise ValueError("Leave cannot be requested during a notice period.")
-    if leave_type.code == "ANNUAL" and profile.probation_end_date and start < profile.probation_end_date:
+    if _is_annual_leave_type(leave_type) and profile.probation_end_date and start < profile.probation_end_date:
         raise ValueError("Annual leave is unavailable until the recorded probation end date.")
     end, days = leave_request_quantity(profile, start, end, duration_type, half_day_session)
     overlap = leave_overlap_error(
@@ -106,8 +155,8 @@ def _leave_form_values(profile, *, exclude_request_id=None):
         raise ValueError(overlap)
     balance = get_or_create_leave_balance(current_user, leave_type, start.year)
     if leave_type.code != "LWP" and balance.available_days < days:
-        # Half-day leave has an explicitly chosen source: never silently turn
-        # it into LWP or another balance type.
+        # AM/PM half-day leave is always sourced from Annual Leave; never
+        # silently turn it into LWP or another balance type.
         if duration_type == "half_day":
             raise ValueError(f"{leave_type.name} has only {balance.available_days:g} day(s) available; 0.5 day is required.")
         lwp_type = LeaveType.query.filter_by(code="LWP", is_active=True).first()
@@ -181,8 +230,8 @@ def _notify_profile_update_to_admins(actor, change_summary="updated their profil
     db.session.commit()
     _email_system_notification_recipients(
         admin_ids,
-        "Pointlabs One · Profile update",
-        f"{display_name(actor)} {change_summary}. Sign in to Pointlabs One to review the audited change.",
+        "Pointlabs Connect · Profile update",
+        f"{display_name(actor)} {change_summary}. Sign in to Pointlabs Connect to review the audited change.",
     )
 
 
@@ -350,22 +399,19 @@ def leave():
         db.session.commit()
         _email_system_notification_recipients(
             approval_recipient_ids,
-            "Pointlabs One · Leave approval required",
-            f"{display_name(current_user)} submitted a {leave_type.name} · {item.duration_label} ({item.days_label}) request for your approval. Sign in to Pointlabs One to review it.",
+            "Pointlabs Connect · Leave approval required",
+            f"{display_name(current_user)} submitted a {leave_type.name} · {item.duration_label} ({item.days_label}) request for your approval. Sign in to Pointlabs Connect to review it.",
         )
         flash("Leave request submitted for review.")
         return redirect(url_for("main.leave"))
     leave_types = LeaveType.query.filter_by(is_active=True).all()
     balances = [get_or_create_leave_balance(current_user, leave_type) for leave_type in leave_types]
     db.session.commit()
-    half_day_leave_types = [
-        leave_type for leave_type in leave_types
-        if leave_type.code in {"ANNUAL", "CASUAL"}
-        or leave_type.name.casefold() in {"annual leave", "casual leave"}
-    ]
+    annual_half_day_type, annual_half_day_error = _active_annual_leave_type()
     return render_template(
         "leave.html", requests=LeaveRequest.query.filter_by(user_id=current_user.id).order_by(LeaveRequest.created_at.desc()).all(),
-        leave_types=leave_types, half_day_leave_types=half_day_leave_types, balances=balances,
+        leave_types=leave_types, balances=balances, annual_half_day_type=annual_half_day_type,
+        annual_half_day_error=annual_half_day_error,
     )
 
 
@@ -405,13 +451,13 @@ def edit_leave(request_id):
     if approval_case:
         _email_system_notification_recipients(
             [assignment.assignee_id for assignment in approval_case.assignments if assignment.status == "pending"],
-            "Pointlabs One · Leave request updated",
+            "Pointlabs Connect · Leave request updated",
             f"{display_name(current_user)} supplied updated information for a {leave_type.name} request. Sign in to review it.",
         )
     elif manager and manager.is_active:
         _email_system_notification_recipients(
             [manager.id],
-            "Pointlabs One · Leave request updated",
+            "Pointlabs Connect · Leave request updated",
             f"{display_name(current_user)} updated a {leave_type.name} request for your review.",
         )
     flash("Leave request updated and returned to your reporting manager for review.")
@@ -521,7 +567,7 @@ def cancel_leave(request_id):
     if manager and manager.is_active:
         _email_system_notification_recipients(
             [manager.id],
-            "Pointlabs One · Leave cancellation requested",
+            "Pointlabs Connect · Leave cancellation requested",
             f"{display_name(current_user)} requested cancellation of an approved {item.leave_type.name} leave request. Sign in to review it.",
         )
     flash("Cancellation request submitted to your reporting manager.")
@@ -701,7 +747,7 @@ def review_attendance_change(change_id):
     if change.user.email:
         send_notice_email(
             change.user.email,
-            f"Pointlabs One · Attendance correction {action}",
+            f"Pointlabs Connect · Attendance correction {action}",
             ("Your attendance correction was approved and your official attendance record was updated."
              if action == "approved" else "Your attendance correction was rejected. Please sign in to review the HR comment."),
         )
@@ -804,8 +850,8 @@ def designation_approval_decision(case_id, action):
     if referred_recipient_ids:
         _email_system_notification_recipients(
             referred_recipient_ids,
-            "Pointlabs One · Request referred for approval",
-            f"A {case.subject_type.replace('_', ' ')} request was referred to you for approval. Sign in to Pointlabs One to review it.",
+            "Pointlabs Connect · Request referred for approval",
+            f"A {case.subject_type.replace('_', ' ')} request was referred to you for approval. Sign in to Pointlabs Connect to review it.",
         )
 
     if action == "approved" and case.subject_type == "leave" and subject and subject.user.email:
@@ -823,8 +869,8 @@ def designation_approval_decision(case_id, action):
     elif action in {"rejected", "return_to_requester"} and subject and subject.user.email:
         send_notice_email(
             subject.user.email,
-            "Pointlabs One · Request update",
-            "Your request has been updated. Please sign in to Pointlabs One to review the approver's comment.",
+            "Pointlabs Connect · Request update",
+            "Your request has been updated. Please sign in to Pointlabs Connect to review the approver's comment.",
         )
     labels = {
         "approved": "Request approved.",
@@ -1922,7 +1968,7 @@ def other_requests():
             db.session.commit()
             _email_system_notification_recipients(
                 admin_ids,
-                "Pointlabs One · Attendance correction requires review",
+                "Pointlabs Connect · Attendance correction requires review",
                 f"{display_name(current_user)} requested an attendance correction for {attendance_date:%d/%m/%Y}. Sign in to Approvals to review it.",
             )
             flash("Your attendance correction was sent to HR for review.")
@@ -1944,8 +1990,8 @@ def other_requests():
         db.session.commit()
         _email_system_notification_recipients(
             approval_recipient_ids,
-            "Pointlabs One · HR request approval required",
-            f"{display_name(current_user)} submitted a {category} request for your approval. Sign in to Pointlabs One to review it.",
+            "Pointlabs Connect · HR request approval required",
+            f"{display_name(current_user)} submitted a {category} request for your approval. Sign in to Pointlabs Connect to review it.",
         )
         flash("Your request has been submitted to HR.")
         return redirect(url_for("main.other_request_detail", request_id=item.id))
@@ -2028,24 +2074,24 @@ def other_request_detail(request_id):
             db.session.add(OtherRequestActivity(other_request_id=item.id, actor_id=current_user.id, activity_type=action, message=message or action.replace("_", " ").title()))
             db.session.add(Notification(user_id=item.user_id, message="Your request has been updated." if action != "completed" else "Your HR request has been completed."))
             if item.user.email:
-                employee_email_notice = "Your request has been updated." if action != "completed" else "Your HR request has been completed. Visit Pointlabs One to view the details."
+                employee_email_notice = "Your request has been updated." if action != "completed" else "Your HR request has been completed. Visit Pointlabs Connect to view the details."
         elif action == "comment" and message:
             internal = bool(request.form.get("internal")) and current_user.has_hr_access
             db.session.add(OtherRequestActivity(other_request_id=item.id, actor_id=current_user.id, activity_type="comment", message=message, is_internal=internal))
             if current_user.has_hr_access and not internal:
                 db.session.add(Notification(user_id=item.user_id, message="HR added an update to your request."))
-                employee_email_notice = "HR added an update to your request. Sign in to Pointlabs One to view it."
+                employee_email_notice = "HR added an update to your request. Sign in to Pointlabs Connect to view it."
         else:
             return "Invalid request action", 409
         db.session.commit()
         if approval_recipient_ids:
             _email_system_notification_recipients(
                 approval_recipient_ids,
-                "Pointlabs One · HR request updated",
+                "Pointlabs Connect · HR request updated",
                 f"{display_name(current_user)} supplied additional information for a {item.category} request. Sign in to review it.",
             )
         if employee_email_notice and item.user.email:
-            send_notice_email(item.user.email, "Pointlabs One · Request update", employee_email_notice, attachments=employee_email_attachments)
+            send_notice_email(item.user.email, "Pointlabs Connect · Request update", employee_email_notice, attachments=employee_email_attachments)
         flash("Request updated.")
         return redirect(url_for("main.other_request_detail", request_id=item.id))
     activities = [activity for activity in item.activities if current_user.has_hr_access or not activity.is_internal]

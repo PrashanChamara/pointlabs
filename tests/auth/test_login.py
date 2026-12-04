@@ -137,4 +137,4 @@ def test_root_service_worker_is_available_for_the_installed_app(client):
     assert response.status_code == 200
     assert response.mimetype == "application/javascript"
     assert response.headers["Service-Worker-Allowed"] == "/"
-    assert b"pointlabs-shell" in response.data
+    assert b"pointlabs-connect-shell-v16" in response.data

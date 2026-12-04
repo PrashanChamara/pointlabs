@@ -7,3 +7,6 @@
 
 /* 2026 brand refresh: supplied Pointlabs system logo and a stronger hero mark. */
 .login-hero-mark{gap:11px;font-size:27px}.login-hero-mark img{width:38px;height:38px}.login-system-logo{display:block;width:76px;height:76px;object-fit:contain;margin:-22px 0 -22px -17px}
+
+/* Pointlabs Connect authentication refinement. */
+.login-layout{border-radius:30px;box-shadow:0 32px 85px rgba(22,54,37,.15)}.login-hero{background:linear-gradient(145deg,#10291f,#1c513b)}.login-hero:after{content:"";position:absolute;inset:auto -40px -110px auto;width:390px;height:390px;border:1px solid rgba(232,201,111,.28);border-radius:50%;pointer-events:none}.login-hero h1,.login-copy h2{font-family:"Aptos Display","Segoe UI Variable","Helvetica Neue",Inter,sans-serif;font-weight:750}.login-hero h1{font-size:46px}.login-copy h2{font-size:32px}.login-card{padding:62px}.login-eyebrow{letter-spacing:.18em}@media(max-width:760px){.login-card{padding:34px 28px}.login-hero h1{font-size:30px}}

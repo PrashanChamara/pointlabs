@@ -1,1 +1,1 @@
-{"name":"Pointlabs One","short_name":"Pointlabs One","start_url":"/","display":"standalone","background_color":"#f4faf3","theme_color":"#b98a29","icons":[{"src":"/static/icon.png","sizes":"1254x1254","type":"image/png","purpose":"any maskable"}]}
+{"name":"Pointlabs Connect","short_name":"Pointlabs Connect","start_url":"/","display":"standalone","background_color":"#f4f7f3","theme_color":"#1d6a4d","icons":[{"src":"/static/icon.png","sizes":"1254x1254","type":"image/png","purpose":"any maskable"}]}

@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Leave request · Pointlabs One{% endblock %}
+{% block title %}Leave request · Pointlabs Connect{% endblock %}
 {% block content %}
 <section class="page-head detail-page-head">
   <div><div class="eyebrow">LEAVE REQUEST</div><h1>{{ item.leave_type.name }}</h1><p>Submitted {{ item.created_at.strftime('%d/%m/%Y') }} · {{ item.status|replace('_', ' ')|title }}</p></div>

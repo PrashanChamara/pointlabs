@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Audit history · Pointlabs One{% endblock %}
+{% block title %}Audit history · Pointlabs Connect{% endblock %}
 {% block content %}
 <section class="page-head"><div><div class="eyebrow">GOVERNANCE</div><h1>Audit history</h1><p>Trace sensitive people, payroll, leave and workflow actions. This history is protected and cannot be edited from the workspace.</p></div></section>
 <form class="report-filter panel" method="get"><label>Area<select name="entity_type"><option value="">All areas</option>{% for type in entity_types %}<option value="{{ type }}" {% if entity_type == type %}selected{% endif %}>{{ type|replace('_', ' ')|title }}</option>{% endfor %}</select></label><label>Actor<select name="actor_id"><option value="">All people</option>{% for actor in actors %}<option value="{{ actor.id }}" {% if actor_id == actor.id %}selected{% endif %}>{{ actor.employee_profile.full_name if actor.employee_profile else actor.username }}</option>{% endfor %}</select></label><button class="secondary-action">Filter history</button></form>

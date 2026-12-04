@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% block title %}Payslip · Pointlabs One{% endblock %}
+{% block title %}Payslip · Pointlabs Connect{% endblock %}
 {% block content %}
 <section class="page-head print-hidden">
   <div><div class="eyebrow">{{ 'UAE' if payslip.template_country == 'AE' else 'SRI LANKA' }} PAYSLIP</div><h1>{{ period.strftime('%B %Y') }} payslip</h1><p>Server-generated payroll document · Version {{ payslip.version }}</p></div>

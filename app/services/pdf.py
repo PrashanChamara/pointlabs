@@ -144,7 +144,7 @@ def _footer(canvas, doc):
     canvas.line(doc.leftMargin, 15 * mm, page_width - doc.rightMargin, 15 * mm)
     canvas.setFillColor(MUTED)
     canvas.setFont("Helvetica", 7.3)
-    canvas.drawString(doc.leftMargin, 10 * mm, "Pointlabs One · Confidential HR document")
+    canvas.drawString(doc.leftMargin, 10 * mm, "Pointlabs Connect · Confidential HR document")
     canvas.drawRightString(page_width - doc.rightMargin, 10 * mm, f"Generated {datetime.utcnow():%d %b %Y %H:%M UTC}  ·  Page {doc.page}")
     canvas.restoreState()
 
@@ -152,7 +152,7 @@ def _footer(canvas, doc):
 def _document(target):
     return SimpleDocTemplate(
         str(target), pagesize=A4, rightMargin=17 * mm, leftMargin=17 * mm,
-        topMargin=16 * mm, bottomMargin=23 * mm, title="Pointlabs One HR document",
+        topMargin=16 * mm, bottomMargin=23 * mm, title="Pointlabs Connect HR document",
         author="Pointlabs Technologies", pageCompression=0,
     )
 
