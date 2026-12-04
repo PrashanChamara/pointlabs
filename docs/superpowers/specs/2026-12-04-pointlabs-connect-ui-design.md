@@ -40,7 +40,7 @@ Replace the Leave duration, Half-Day Session and Deduct From controls with one L
 - Annual Leave is resolved from exactly one active leave type matching code `ANNUAL`, with a fallback only for a unique active type named `Annual Leave` in legacy tenants. Missing or ambiguous configuration fails safely; no other leave type is chosen.
 - The former `half_day_leave_type` input is ignored/rejected. Crafted create or edit submissions cannot use Casual Leave or another source for a half-day request.
 - The create route and `/leave/<id>/edit` use the same simplified UI, parsing and validation path.
-- Existing full-day leave requests and historical records remain unchanged. Historical Casual half-day records remain readable, reportable and auditable without data rewrites; submitted/returned legacy Casual half-day records must be changed to an Annual AM/PM half day or a full-day request before resubmission.
+- Existing full-day leave requests and historical records remain unchanged. Historical Casual half-day records remain readable, reportable and auditable without data rewrites. When a submitted/returned legacy Casual half-day is opened for editing, the form shows a clear non-editable legacy notice and a blank required leave-type selection; it never preselects Casual Leave. The employee must deliberately choose a compliant Annual AM/PM half day or a full-day leave type before saving.
 - Server-side validation remains authoritative: session is valid, start/end dates are identical for half days, annual balance is sufficient, and overlap rules remain enforced.
 - Request history, approvals, exports, notifications and audit descriptions continue to show `Half Day - Morning` or `Half Day - Afternoon` and `0.5 day`.
 - Existing data migration and leave-request model fields remain; this is a presentation and routing simplification, not a destructive schema redesign.
@@ -87,6 +87,8 @@ Replace the Leave duration, Half-Day Session and Deduct From controls with one L
 
 - Add regression tests for AM and PM half-day submissions, server-derived same-day persistence when end date is omitted or tampered with, and confirmation that the resolved Annual Leave record receives the 0.5-day request.
 - Ensure no Casual Leave deduction can be requested through the UI, create parser or edit parser, including forged submissions; full-day Casual Leave and every other full-day leave type remain unchanged.
+- Test Annual Leave resolution for `ANNUAL`, a unique `Annual Leave` name with a custom non-empty code, missing Annual Leave configuration and ambiguous qualifying configuration; all unsafe cases must reject without selecting another leave type.
+- Test unknown/crafted virtual half-day choices on both create and edit routes: reject them without creating or modifying a leave request.
 - Preserve and correctly display pre-existing Casual half-day records without rewriting them.
 - Assert the half-day session and quantity in history, approval detail/queue, exports, notifications, audit events and leave emails where the existing flow emits those outputs.
 - Add rendering checks for the single leave-type select, absence of removed fields, keyboard accessibility and the reviewed desktop/tablet/mobile layouts.
