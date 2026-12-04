@@ -12,7 +12,7 @@ The user selected the conservative refinement direction:
 - Use warm gold as a focused accent for primary actions, active navigation, keyboard focus and small headings.
 - Do not reproduce the AI-generated background artwork from the supplied references.
 - Adopt the references' hierarchy: generous whitespace, strong dark headings, compact uppercase labels, clean white surfaces, restrained cards and clear action placement.
-- Use **Pointlabs Connect** in all user-facing product names, including page titles, login, navigation branding, dashboard labels, PWA metadata and email wording where appropriate.
+- Use **Pointlabs Connect** in all user-facing product names, including page titles, login, navigation branding, dashboard labels, PWA metadata, emails, notifications and generated-document labels.
 - Use a more elegant, legible sans-serif stack with reliable local fallbacks. Avoid a runtime dependency on a third-party font host.
 
 ## Leave request design
@@ -23,8 +23,8 @@ Replace the Leave duration, Half-Day Session and Deduct From controls with one L
 
 - Existing leave types retain their existing full-day behavior.
 - Add two virtual choices at the end of the menu:
-  - `AM Half Day`
-  - `PM Half Day`
+  - `am_half_day`, displayed as `AM Half Day`
+  - `pm_half_day`, displayed as `PM Half Day`
 - Selecting either half-day option:
   - represents one work date;
   - stores `duration_type=half_day` and the corresponding existing `half_day_session` value;
@@ -36,7 +36,11 @@ Replace the Leave duration, Half-Day Session and Deduct From controls with one L
 ### Business rules
 
 - Half-day requests may only deduct Annual Leave; Casual Leave is not selectable for this workflow.
-- Existing full-day leave requests and historical records remain unchanged.
+- The server accepts only the two documented virtual values for new or edited half-day requests. It maps them to `duration_type=half_day`, respectively `half_day_session=morning` or `afternoon`, and derives `end_date=start_date` before validation and persistence.
+- Annual Leave is resolved from exactly one active leave type matching code `ANNUAL`, with a fallback only for a unique active type named `Annual Leave` in legacy tenants. Missing or ambiguous configuration fails safely; no other leave type is chosen.
+- The former `half_day_leave_type` input is ignored/rejected. Crafted create or edit submissions cannot use Casual Leave or another source for a half-day request.
+- The create route and `/leave/<id>/edit` use the same simplified UI, parsing and validation path.
+- Existing full-day leave requests and historical records remain unchanged. Historical Casual half-day records remain readable, reportable and auditable without data rewrites; submitted/returned legacy Casual half-day records must be changed to an Annual AM/PM half day or a full-day request before resubmission.
 - Server-side validation remains authoritative: session is valid, start/end dates are identical for half days, annual balance is sufficient, and overlap rules remain enforced.
 - Request history, approvals, exports, notifications and audit descriptions continue to show `Half Day - Morning` or `Half Day - Afternoon` and `0.5 day`.
 - Existing data migration and leave-request model fields remain; this is a presentation and routing simplification, not a destructive schema redesign.
@@ -58,12 +62,19 @@ Replace the Leave duration, Half-Day Session and Deduct From controls with one L
 
 ## Global form and responsive quality bar
 
-- Audit form grids and conditional controls across the system.
+- Audit the login, dashboard, leave create/edit, HR request, employee profile, employee create/edit, attendance correction, approval and report filter form grids and conditional controls.
 - Fields intended to appear together must share a row baseline, width and label cadence at desktop width.
 - Conditional fields must collapse cleanly without blank visual space.
 - On tablet and mobile, controls must stack in a logical reading order and maintain usable touch targets.
 - Shared controls use the same label style, corner radius, focus treatment, button height and spacing.
 - Date formatting and existing business permissions remain unchanged.
+- Review those screens at 1440px desktop, 768px tablet and 390px mobile widths.
+
+## Naming and PWA completion criteria
+
+- Replace `Pointlabs One` and prior `Pointlabs People Connect` labels in application pages, browser titles, login, navigation/mobile identity, PWA manifest, emails, leave notifications and generated leave/PDF labels with `Pointlabs Connect`.
+- Preserve historical user-entered content and audit records; this is presentation and operational copy only.
+- Update the service-worker cache revision when assets or PWA metadata change so installed clients receive the revised branding and CSS.
 
 ## Scope boundaries
 
@@ -74,7 +85,10 @@ Replace the Leave duration, Half-Day Session and Deduct From controls with one L
 
 ## Verification
 
-- Add regression tests for AM and PM half-day submissions and confirmation that the Annual Leave record receives the 0.5-day request.
-- Ensure no Casual Leave deduction can be requested through the new UI or backend form parser.
-- Exercise full-day leave regression behavior.
+- Add regression tests for AM and PM half-day submissions, server-derived same-day persistence when end date is omitted or tampered with, and confirmation that the resolved Annual Leave record receives the 0.5-day request.
+- Ensure no Casual Leave deduction can be requested through the UI, create parser or edit parser, including forged submissions; full-day Casual Leave and every other full-day leave type remain unchanged.
+- Preserve and correctly display pre-existing Casual half-day records without rewriting them.
+- Assert the half-day session and quantity in history, approval detail/queue, exports, notifications, audit events and leave emails where the existing flow emits those outputs.
+- Add rendering checks for the single leave-type select, absence of removed fields, keyboard accessibility and the reviewed desktop/tablet/mobile layouts.
+- Assert Pointlabs Connect naming in the manifest and key user-facing template/email surfaces, and validate the service-worker cache revision changes with the asset update.
 - Run targeted leave tests, full test suite, Python compilation, `git diff --check`, migration head verification and browser smoke checks for login, dashboard and leave layout.
