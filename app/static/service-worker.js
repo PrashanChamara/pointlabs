@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pointlabs-connect-shell-v17';
+const CACHE_NAME = 'pointlabs-connect-shell-v18';
 const SHELL = ['/auth/login', '/static/icon.png'];
 
 self.addEventListener('install', (event) => {

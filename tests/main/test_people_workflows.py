@@ -27,9 +27,11 @@ def test_dashboard_uses_time_aware_greeting(client, app):
     assert b'Pointlabs <span><b>O</b>ne</span>' not in response.data
     assert b'Pointlabs Connect' in response.data
     assert response.data.count(b'class="brand-ring"') == 1
-    assert b'class="brand-name">Pointlabs <em>Connect</em></span>' in response.data
+    assert b"sidebar-company-brand" in response.data
+    assert b'class="sidebar-product-lockup"' in response.data
+    assert b'PEOPLE OPERATIONS WORKSPACE' in response.data
     assert b'class="brand-product">One</span>' not in response.data
-    assert b'class="topbar-company-logo"' in response.data
+    assert b'class="topbar-company-logo"' not in response.data
 
 
 def test_dashboard_handles_leap_day_birthdays_in_non_leap_years(client, app):
